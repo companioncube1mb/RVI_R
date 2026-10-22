@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ローポリ人間</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #cfe3f2; font-family: sans-serif; }
+  #ui { position: fixed; top: 10px; left: 10px; background: #fffd; padding: 10px; border-radius: 8px; font-size: 14px; }
+  #ui label { display: block; margin: 4px 0; }
+  button { margin-top: 6px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <label>速度 <input id="speed" type="range" min="0" max="1" step="0.01" value="0.4"></label>
+  <label>シャツ色 <input id="shirt" type="color" value="#3b82f6"></label>
+  <label>ズボン色 <input id="pants" type="color" value="#374151"></label>
+  <label>肌色 <input id="skin" type="color" value="#f1c27d"></label>
+  <button id="export">.glb で書き出し</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { createLowPolyHuman, animateHuman } from './lowpolyHuman.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe3f2);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(2.2, 1.6, 3);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.9, 0);
+controls.update();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(3, 5, 2);
+sun.castShadow = true;
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(3, 8), new THREE.MeshStandardMaterial({ color: 0x8fbf6a, flatShading: true }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+let human;
+const $ = (id) => document.getElementById(id);
+function rebuild() {
+  if (human) scene.remove(human);
+  human = createLowPolyHuman({ shirt: $('shirt').value, pants: $('pants').value, skin: $('skin').value });
+  scene.add(human);
+}
+['shirt', 'pants', 'skin'].forEach((id) => $(id).addEventListener('input', rebuild));
+rebuild();
+
+$('export').onclick = () => {
+  new GLTFExporter().parse(human, (glb) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+    a.download = 'lowpoly_human.glb';
+    a.click();
+  }, console.error, { binary: true });
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  animateHuman(human, clock.getElapsedTime(), +$('speed').value);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
