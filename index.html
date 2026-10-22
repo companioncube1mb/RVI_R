@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>タスク倉庫</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>📦 タスク倉庫</h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab" data-view="inbound">① 仕入れ</button>
+      <button class="tab" data-view="storage">② 保管</button>
+      <button class="tab" data-view="picking">③ ピッキング</button>
+      <button class="tab" data-view="shipping">④ 出荷</button>
+    </nav>
+  </header>
+
+  <main id="view"></main>
+
+  <dialog id="item-dialog">
+    <form method="dialog" id="item-form">
+      <h2 id="item-dialog-title">荷物</h2>
+      <label>名前 <input name="title" required maxlength="60"></label>
+      <label>サイズ
+        <select name="size"></select>
+      </label>
+      <label>期限 <input name="due" type="date"></label>
+      <label>メモ <textarea name="note" rows="2" maxlength="300"></textarea></label>
+      <label>置き場所 <select name="location"></select></label>
+      <p class="form-error" id="item-error"></p>
+      <div class="dialog-actions">
+        <button value="delete" class="danger" id="item-delete">破棄</button>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>閉じる</button>
+        <button value="save" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
