@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>画像仕分け（ローカルAI）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>🗂️ 画像仕分け</h1>
+    <span id="status" class="pill">モデル未読み込み</span>
+    <div class="spacer"></div>
+    <label class="btn primary">
+      📁 フォルダを選ぶ
+      <input id="folderInput" type="file" webkitdirectory multiple hidden>
+    </label>
+    <button id="clearCache" class="btn ghost" title="保存済みの特徴データとサムネイルを消します">キャッシュ消去</button>
+  </header>
+
+  <section id="progressBox" class="progress-box" hidden>
+    <div id="progressText"></div>
+    <progress id="progressBar" max="1" value="0"></progress>
+  </section>
+
+  <p id="notice" class="notice" hidden></p>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="labels">🏷️ ラベル分類</button>
+    <button class="tab" data-tab="cluster">🧩 自動グループ</button>
+    <button class="tab" data-tab="search">🔍 検索</button>
+    <div class="spacer"></div>
+    <span id="count" class="muted"></span>
+  </nav>
+
+  <section class="panel" data-panel="labels">
+    <div class="row">
+      <div class="grow">
+        <label class="lbl" for="labelsText">ラベル（1行に1つ。<code>表示名 = 英語の説明</code> と書くと精度が上がります）</label>
+        <textarea id="labelsText" rows="7" spellcheck="false"></textarea>
+      </div>
+      <div class="side">
+        <label class="lbl" for="threshold">確信度のしきい値: <b id="thresholdVal">0%</b></label>
+        <input id="threshold" type="range" min="0" max="90" step="5" value="0">
+        <p class="hint">これ未満の画像は「未分類」になります。</p>
+        <button id="classifyBtn" class="btn primary">分類する</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" data-panel="cluster" hidden>
+    <div class="row center">
+      <label class="lbl" for="kInput">グループ数</label>
+      <input id="kInput" type="number" min="2" max="100" value="8">
+      <button id="clusterBtn" class="btn primary">似ている画像でグループ化</button>
+      <p class="hint">ラベルを決めずに、AIが似ている画像同士をまとめます。</p>
+    </div>
+  </section>
+
+  <section class="panel" data-panel="search" hidden>
+    <form id="searchForm" class="row center">
+      <input id="searchInput" class="grow" type="search" placeholder="例: a girl with blue hair under the night sky（英語がおすすめ）">
+      <button class="btn primary">検索</button>
+    </form>
+  </section>
+
+  <section class="actions">
+    <button id="exportCsv" class="btn">CSV書き出し</button>
+    <button id="exportJson" class="btn">JSON書き出し</button>
+    <button id="copyToFolders" class="btn" title="出力先フォルダの中にラベル名のフォルダを作ってコピーします（元の画像は動かしません）">📂 フォルダに振り分けてコピー</button>
+  </section>
+
+  <main id="results">
+    <div class="empty">
+      <p>「📁 フォルダを選ぶ」で画像フォルダを選んでください。</p>
+      <p class="muted">画像はPCの外に送られません。AIモデル（約600MB）は初回だけダウンロードされます。</p>
+    </div>
+  </main>
+
+  <dialog id="detail">
+    <form method="dialog" class="detail-head">
+      <b id="detailName"></b>
+      <button class="btn ghost" aria-label="閉じる">✕</button>
+    </form>
+    <img id="detailImg" alt="">
+    <p id="detailPath" class="muted small"></p>
+    <div class="row center">
+      <label class="lbl" for="detailLabel">ラベル</label>
+      <select id="detailLabel"></select>
+      <button id="detailSimilar" class="btn">似た画像を探す</button>
+    </div>
+    <p id="detailScores" class="small"></p>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

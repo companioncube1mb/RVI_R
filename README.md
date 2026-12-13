@@ -18,3 +18,9 @@
 - `index.html` — 画面の骨組み
 - `style.css` — 見た目（ダークモード対応）
 - `app.js` — ロジック一式
+
+---
+
+## 🗂️ 画像仕分け（`image-sorter/`）
+
+画像作品をブラウザ内のAI（CLIP）で分類・検索するミニアプリ。詳しくは [image-sorter/README.md](image-sorter/README.md)。
