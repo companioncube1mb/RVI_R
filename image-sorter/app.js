@@ -5,7 +5,7 @@ const TF_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dis
 const MODEL_ID = 'Xenova/clip-vit-base-patch32';
 const MOCK = new URLSearchParams(location.search).has('mock'); // 開発用: AIの代わりに色ヒストグラムで動かす
 const MODEL_KEY = MOCK ? 'mock' : MODEL_ID;
-const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|avif)$/i;
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|psd|psb|clip|ai)$/i;
 const UNSORTED = '未分類';
 const PAGE = 200;
 const TEMPLATES = ['{}', 'an image of {}', 'an artwork of {}'];
@@ -177,7 +177,7 @@ function mockTextEmbed(text) {
 
 // ---------- 画像の読み込み ----------
 async function prepare(file) {
-  const bmp = await createImageBitmap(file);
+  const bmp = await Decoders.decode(file); // PSD / CLIP / AI は decoders.js で中の画像を取り出す
   const { width: w, height: h } = bmp;
 
   // AI用: 224px の正方形に余白つきで収める（端が切れないように）
@@ -198,7 +198,7 @@ async function prepare(file) {
   tc.fillStyle = '#ffffff';
   tc.fillRect(0, 0, t.width, t.height);
   tc.drawImage(bmp, 0, 0, t.width, t.height);
-  bmp.close();
+  bmp.close?.();
   const thumb = await new Promise((r) => t.toBlob(r, 'image/jpeg', 0.85));
   return { canvas: m, thumb };
 }
@@ -218,7 +218,7 @@ function replaceItems(items) {
 
 async function onFolder(fileList) {
   const files = [...fileList].filter((f) => IMAGE_EXT.test(f.name));
-  if (!files.length) { notice('このフォルダには対応する画像（jpg / png / webp / gif / bmp / avif）がありませんでした。'); return; }
+  if (!files.length) { notice('このフォルダには対応するファイル（jpg / png / webp / gif / bmp / avif / psd / psb / clip / ai）がありませんでした。'); return; }
   notice('');
   setBusy(true);
   try {
@@ -243,7 +243,12 @@ async function onFolder(fileList) {
       const chunk = todo.slice(i, i + batch);
       const prepared = [];
       for (const job of chunk) {
-        try { prepared.push({ job, ...(await prepare(job.file)) }); } catch { failed.push(job.path); }
+        try {
+          prepared.push({ job, ...(await prepare(job.file)) });
+        } catch (e) {
+          console.warn(job.path, e);
+          failed.push(`${job.path}（${e.message || '読み込めない形式'}）`);
+        }
       }
       if (prepared.length) {
         const embs = await embedImages(prepared.map((p) => p.canvas));
@@ -259,7 +264,7 @@ async function onFolder(fileList) {
     }
     hideProgress();
     replaceItems(items);
-    if (failed.length) notice(`${failed.length}枚は読み込めなかったため飛ばしました（例: ${failed.slice(0, 3).join(', ')}）`);
+    if (failed.length) notice(`${failed.length}件は読み込めなかったため飛ばしました: ${failed.slice(0, 5).join(' / ')}${failed.length > 5 ? ' ほか' : ''}`);
     await refreshTab();
   } catch (e) {
     console.error(e);
@@ -480,8 +485,10 @@ function openDetail(it) {
   detailItem = it;
   if (detailUrl) URL.revokeObjectURL(detailUrl);
   const file = S.files.get(it.id);
-  detailUrl = file ? URL.createObjectURL(file) : null;
+  const special = file && Decoders.handles(file.name);
+  detailUrl = file && !special ? URL.createObjectURL(file) : null;
   $('detailImg').src = detailUrl || it.thumbUrl;
+  if (special) showLargePreview(it, file);
   $('detailName').textContent = it.name;
   $('detailPath').textContent = it.path + (file ? '' : '（サムネイルのみ。元画像を見るにはフォルダを選び直してください）');
 
@@ -499,6 +506,23 @@ function openDetail(it) {
       .map((x) => `${x.n} ${Math.round(x.p * 100)}%`).join(' / ')
     : '';
   $('detail').showModal();
+}
+
+// PSD / CLIP / AI はブラウザでそのまま表示できないので、取り出した画像を大きめに表示する
+async function showLargePreview(it, file) {
+  try {
+    const src = await Decoders.decode(file);
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    src.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    if (detailItem !== it || !$('detail').open) return;
+    if (detailUrl) URL.revokeObjectURL(detailUrl);
+    detailUrl = URL.createObjectURL(blob);
+    $('detailImg').src = detailUrl;
+  } catch { /* サムネイルのまま */ }
 }
 
 // ---------- 書き出し ----------
