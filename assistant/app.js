@@ -13,9 +13,14 @@ const SUGGESTIONS = [
 ];
 
 // ---------- 設定 ----------
+// 家族のPCなど、別のPCから http://（このPCのIP）:8000/ で開かれたときは、
+// LLMも同じPC（ページを配っているPC）にあるとみなす
+const PAGE_HOST = ['localhost', '127.0.0.1', '[::1]', ''].includes(location.hostname) ? 'localhost' : location.hostname;
+const hostUrl = (url) => url.replace('//localhost', `//${PAGE_HOST}`);
+
 const settings = {
   provider: localStorage.getItem('assistant.provider') || 'ollama',
-  url: localStorage.getItem('assistant.url') || 'http://localhost:11434',
+  url: localStorage.getItem('assistant.url') || hostUrl('http://localhost:11434'),
   model: localStorage.getItem('assistant.model') || '',
   numCtx: Number(localStorage.getItem('assistant.numCtx')) || 16384,
   showTools: localStorage.getItem('assistant.showTools') === '1',
@@ -431,12 +436,12 @@ function bind() {
   };
   $('provider').onchange = () => {
     const p = LLM.PRESETS[$('provider').value];
-    $('ollamaUrl').value = p.url; // 接続先を変えたら、そのソフトの標準のアドレスにする
+    $('ollamaUrl').value = hostUrl(p.url); // 接続先を変えたら、そのソフトの標準のアドレスにする
     $('numCtxRow').hidden = p.kind !== 'ollama';
   };
   $('settings').addEventListener('close', () => {
     settings.provider = $('provider').value;
-    settings.url = $('ollamaUrl').value.trim() || LLM.preset(settings).url;
+    settings.url = $('ollamaUrl').value.trim() || hostUrl(LLM.preset(settings).url);
     settings.numCtx = Math.max(2048, Number($('numCtx').value) || 16384);
     settings.showTools = $('showTools').checked;
     saveSettings();
