@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>同人アシスタント（ローカルLLM）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>🤖 同人アシスタント</h1>
+    <span id="status" class="pill">Ollama 未接続</span>
+    <div class="spacer"></div>
+    <label class="lbl" for="model">モデル</label>
+    <select id="model"><option value="">（読み込み中）</option></select>
+    <button id="settingsBtn" class="btn ghost" title="設定">⚙️</button>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <section class="card">
+        <h2>📊 データ</h2>
+        <p id="bookInfo" class="muted small">まだ読み込んでいません。</p>
+        <label class="btn primary block">
+          .xlsx を読み込む
+          <input id="xlsxInput" type="file" accept=".xlsx,.xlsm,.xls,.ods" hidden>
+        </label>
+        <p class="hint">スプレッドシート「同人作業ノート」の画面からダウンロードした .xlsx を選んでください。シートを更新したら、読み込み直します。</p>
+        <details id="sheetList" class="sheet-list" hidden>
+          <summary>シート一覧</summary>
+          <ul></ul>
+        </details>
+      </section>
+      <section class="card">
+        <h2>💡 聞いてみる</h2>
+        <div id="suggestions" class="suggestions"></div>
+      </section>
+    </aside>
+
+    <main class="chat">
+      <div id="messages" class="messages">
+        <div class="welcome">
+          <p>スプレッドシートの内容をもとに、ローカルLLMが答えます。データはこのPCの外に出ません。</p>
+          <p class="muted small">左の「.xlsx を読み込む」から始めてください。</p>
+        </div>
+      </div>
+      <form id="chatForm" class="composer">
+        <textarea id="input" rows="2" placeholder="例: 本ごとの累計の収支を教えて（Enterで送信 / Shift+Enterで改行）"></textarea>
+        <div class="composer-actions">
+          <button type="button" id="newChat" class="btn ghost" title="会話をリセット">新しい会話</button>
+          <button id="sendBtn" class="btn primary">送信</button>
+        </div>
+      </form>
+    </main>
+  </div>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>設定</h2>
+      <label class="lbl" for="ollamaUrl">Ollama のアドレス</label>
+      <input id="ollamaUrl" type="url" placeholder="http://localhost:11434">
+      <label class="lbl" for="numCtx">会話の長さ（コンテキスト、トークン数）</label>
+      <input id="numCtx" type="number" min="2048" max="131072" step="1024">
+      <p class="hint">大きいほど長い表を読めますが、VRAMを多く使います。RTX 3060（12GB）なら 8B〜14Bモデルで 16384 程度が目安です。</p>
+      <label class="check"><input id="showTools" type="checkbox"> ツールの呼び出し内容を表示する</label>
+      <div class="row-end">
+        <button class="btn primary" value="ok">閉じる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="sheets.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

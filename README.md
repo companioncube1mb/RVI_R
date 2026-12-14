@@ -24,3 +24,11 @@
 ## 🗂️ 画像仕分け（`image-sorter/`）
 
 画像作品をブラウザ内のAI（CLIP）で分類・検索するミニアプリ。詳しくは [image-sorter/README.md](image-sorter/README.md)。
+
+---
+
+## 🤖 同人アシスタント（`assistant/`）
+
+スプレッドシート「同人作業ノート」の .xlsx を読み込み、ローカルLLM（Ollama）に質問できるチャット。詳しくは [assistant/README.md](assistant/README.md)。
+
+全部のアプリは、このフォルダで `python -m http.server 8000` を実行して `http://localhost:8000/…/` から開くと、同じ保存領域を使えます（今後アプリ同士をつなぐための準備）。
