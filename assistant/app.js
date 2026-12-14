@@ -151,7 +151,7 @@ function systemPrompt() {
   return [
     'あなたは、同人活動（同人誌・イラスト・グッズの制作と頒布）をしている人のアシスタントです。日本語で、短く分かりやすく答えてください。',
     `今日は${today}です。`,
-    'ユーザーの記録はスプレッドシート「同人作業ノート」にあり、ツールで読めます。',
+    'ユーザーの記録（スプレッドシート「同人作業ノート」など）は、読み込まれたファイルにあり、ツールで読めます。',
     '守ること:',
     '- 数字・作品名・日付は、必ずツールで確かめてから答える。記憶や推測で答えない。',
     '- 合計・平均・件数は、自分で計算せず aggregate ツールを使う。',
@@ -159,7 +159,7 @@ function systemPrompt() {
     '- 記録に無いことは「記録に見当たりません」と答える。シートの数字が推定値だと書かれていれば、そう伝える。',
     '- あなたはシートを読めるだけで、書き換えることはできない。記録を変えたいと言われたら、どのシートのどこを直せばよいかを案内する。',
     '- 税金や申告の判断は断定せず、数字の整理までにとどめる。',
-    list ? `\nシートの一覧:\n${list}` : '\n（まだスプレッドシートが読み込まれていません。読み込むよう案内してください）',
+    list ? `\n読み込まれているファイルとシート:\n${list}` : '\n（まだファイルが読み込まれていません。左の「ファイルを追加」から読み込むよう案内してください）',
   ].join('\n');
 }
 
@@ -175,7 +175,7 @@ async function send(text) {
   addMessage('user', text);
   history.push({ role: 'user', content: text });
 
-  const tools = Sheets.book ? Sheets.tools : [];
+  const tools = Sheets.hasData() ? Sheets.tools : [];
   try {
     for (let round = 0; ; round++) {
       const bubble = addMessage('assistant', '');
@@ -384,18 +384,35 @@ function exportConversation() {
 }
 
 function showBookInfo() {
-  const b = Sheets.book;
-  if (!b) return;
-  const when = new Date(b.importedAt).toLocaleString('ja-JP');
-  $('bookInfo').textContent = `${b.fileName}（${b.sheets.length}シート）\n読み込み: ${when}`;
-  $('bookInfo').style.whiteSpace = 'pre-line';
-  const ul = $('sheetList').querySelector('ul');
-  ul.replaceChildren(...b.sheets.map((s) => {
+  const books = Sheets.books;
+  const ul = $('fileList');
+  ul.replaceChildren(...books.map((b) => {
     const li = document.createElement('li');
-    li.textContent = s.name;
+    const info = document.createElement('div');
+    info.className = 'file-info';
+    const name = document.createElement('span');
+    name.className = 'file-name';
+    name.textContent = b.fileName;
+    name.title = b.sheets.map((x) => x.name).join('、');
+    const meta = document.createElement('span');
+    meta.className = 'file-meta';
+    meta.textContent = `${b.sheets.length}シート・${new Date(b.importedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+    info.append(name, meta);
+    const del = document.createElement('button');
+    del.className = 'conv-del';
+    del.textContent = '×';
+    del.title = 'このファイルを外す（元のファイルは消えません）';
+    del.onclick = async () => {
+      if (busy || !confirm(`「${b.fileName}」を外しますか？（元のファイルは消えません）`)) return;
+      Sheets.removeFile(b.fileName);
+      await Store.set('books', Sheets.books);
+      showBookInfo();
+    };
+    li.append(info, del);
     return li;
   }));
-  $('sheetList').hidden = false;
+  $('bookInfo').textContent = books.length ? '' : 'まだ読み込んでいません。';
+  $('bookInfo').hidden = books.length > 0;
 }
 
 // ---------- 起動 ----------
@@ -413,17 +430,25 @@ function bind() {
   $('exportConv').onclick = exportConversation;
   $('model').onchange = () => { settings.model = $('model').value; saveSettings(); };
   $('xlsxInput').onchange = async (e) => {
-    const file = e.target.files[0];
+    const files = [...e.target.files];
     e.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
+    $('bookInfo').hidden = false;
     $('bookInfo').textContent = '読み込み中…';
-    try {
-      const book = await Sheets.importFile(file);
-      await Store.set('book', book);
-      showBookInfo();
-    } catch (err) {
-      console.error(err);
-      $('bookInfo').textContent = `読み込めませんでした: ${err.message}`;
+    const failed = [];
+    for (const file of files) {
+      try {
+        await Sheets.importFile(file);
+      } catch (err) {
+        console.error(err);
+        failed.push(`${file.name}（${err.message}）`);
+      }
+    }
+    try { await Store.set('books', Sheets.books); } catch (err) { console.warn(err); }
+    showBookInfo();
+    if (failed.length) {
+      $('bookInfo').hidden = false;
+      $('bookInfo').textContent = `読み込めませんでした: ${failed.join(' / ')}`;
     }
   };
   $('settingsBtn').onclick = () => {
@@ -459,8 +484,13 @@ function bind() {
 async function init() {
   bind();
   try {
-    const book = await Store.get('book');
-    if (book) { Sheets.book = book; showBookInfo(); }
+    let books = await Store.get('books');
+    if (!books) { // 1ファイルだけ読み込めた頃の保存形式から引き継ぐ
+      const old = await Store.get('book');
+      books = old ? [old] : [];
+    }
+    Sheets.books = books;
+    showBookInfo();
   } catch (e) { console.warn(e); }
   try {
     await Convs.load();

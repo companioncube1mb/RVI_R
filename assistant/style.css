@@ -84,6 +84,10 @@ select, input[type=url], input[type=number], textarea {
 .conv-date { font-size: .72rem; color: var(--muted); }
 .conv-del { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 .5rem; font-size: 1rem; }
 .conv-del:hover { color: var(--warn); }
+.file-list li { padding: .2rem 0 .2rem .5rem; }
+.file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.file-name { font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-meta { font-size: .72rem; color: var(--muted); }
 .small-btn { font-size: .8rem; padding: .3rem .6rem; }
 .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .messages { flex: 1; overflow-y: auto; padding: 1.25rem; display: flex; flex-direction: column; gap: .9rem; }

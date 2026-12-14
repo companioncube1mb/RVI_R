@@ -1,5 +1,5 @@
 'use strict';
-// スプレッドシート（.xlsx）を読み込んで、LLMが使える「ツール」として提供する。
+// 表計算ファイル（.xlsx / .csv など、複数可）を読み込んで、LLMが使える「ツール」として提供する。
 // 読むだけで、元のファイルやシートは書き換えない。
 
 const Sheets = (() => {
@@ -8,7 +8,23 @@ const Sheets = (() => {
   const MAX_HITS = 30;      // search で返す件数
   const MAX_TEXT = 200;     // 1セルの文字数の上限（長いメモは切る）
 
-  let book = null; // {fileName, importedAt, sheets: [{name, rows: {rowNumber: [..]}, firstRow, lastRow, firstCol, lastCol, headerRow, headers}]}
+  // 読み込んだファイルの一覧。1ファイル = {fileName, importedAt, sheets: [{name, rows: {rowNumber: [..]}, firstRow, lastRow, firstCol, lastCol, headerRow, headers}]}
+  let books = [];
+  let sheetCache = null;
+
+  // 全ファイルのシートを1列に並べる。シート名がファイル間で重なるときは「ファイル名/シート名」と呼ぶ
+  function allSheets() {
+    if (sheetCache) return sheetCache;
+    const count = new Map();
+    for (const b of books) for (const s of b.sheets) count.set(s.name, (count.get(s.name) || 0) + 1);
+    sheetCache = books.flatMap((b) => b.sheets.map((s) => {
+      s.file = b.fileName;
+      s.label = count.get(s.name) > 1 ? `${b.fileName.replace(/\.[^.]+$/, '')}/${s.name}` : s.name;
+      return s;
+    }));
+    return sheetCache;
+  }
+  const hasData = () => books.length > 0;
 
   // ---------- 読み込み ----------
   let xlsxPromise = null;
@@ -53,8 +69,8 @@ const Sheets = (() => {
     return hit ? hit[0] : null;
   }
 
-  function parse(XLSX, data, fileName) {
-    const wb = XLSX.read(data, { type: 'array', cellDates: true, cellFormula: false });
+  function parse(XLSX, data, fileName, type) {
+    const wb = XLSX.read(data, { type, cellDates: true, cellFormula: false });
     const sheets = wb.SheetNames.map((name) => {
       const ws = wb.Sheets[name];
       const sheet = { name, rows: {}, firstRow: 1, lastRow: 0, firstCol: 0, lastCol: -1, headerRow: null, headers: [] };
@@ -92,19 +108,40 @@ const Sheets = (() => {
 
   async function importFile(file) {
     const XLSX = await loadXlsx();
-    book = parse(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
-    if (!book.sheets.length) throw new Error('読み取れるシートがありませんでした');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let book;
+    if (/\.(csv|tsv|txt)$/i.test(file.name)) {
+      // CSV は文字コードを判定してから読む（Excel で保存した CSV は Shift_JIS のことが多い）
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('shift_jis').decode(bytes); }
+      book = parse(XLSX, text.replace(/^\uFEFF/, ''), file.name, 'string');
+    } else {
+      book = parse(XLSX, bytes, file.name, 'array');
+    }
+    if (!book.sheets.length) throw new Error(`${file.name}: 読み取れるシートがありませんでした`);
+    // CSV はシート名が「Sheet1」になるので、ファイル名をシート名にする
+    if (/\.(csv|tsv|txt)$/i.test(file.name) && book.sheets.length === 1) book.sheets[0].name = file.name.replace(/\.[^.]+$/, '');
+    // 同じ名前のファイルは置き換える（更新した .xlsx を読み込み直したとき）
+    books = [...books.filter((b) => b.fileName !== file.name), book];
+    sheetCache = null;
     return book;
   }
 
   // ---------- ツールの中身 ----------
   function findSheet(name) {
-    if (!book) throw new Error('スプレッドシートがまだ読み込まれていません');
+    if (!hasData()) throw new Error('ファイルがまだ読み込まれていません');
     const n = String(name || '').trim();
-    const s = book.sheets.find((x) => x.name === n)
-      || book.sheets.find((x) => x.name.replace(/\s/g, '') === n.replace(/\s/g, ''))
-      || book.sheets.find((x) => x.name.includes(n) || n.includes(x.name));
-    if (!s) throw new Error(`シート「${n}」は見つかりません。あるシート: ${book.sheets.map((x) => x.name).join('、')}`);
+    const list = allSheets();
+    const squash = (t) => t.replace(/\s/g, '');
+    const sameName = list.filter((x) => x.name === n && x.label !== n);
+    if (!list.some((x) => x.label === n) && sameName.length > 1) {
+      throw new Error(`「${n}」という名前のシートが複数のファイルにあります。どれかを指定してください: ${sameName.map((x) => x.label).join('、')}`);
+    }
+    const s = list.find((x) => x.label === n)
+      || list.find((x) => x.name === n)
+      || list.find((x) => squash(x.label) === squash(n) || squash(x.name) === squash(n))
+      || list.find((x) => n && (x.label.includes(n) || n.includes(x.name)));
+    if (!s) throw new Error(`シート「${n}」は見つかりません。あるシート: ${list.map((x) => x.label).join('、')}`);
     return s;
   }
 
@@ -136,12 +173,12 @@ const Sheets = (() => {
   const isTotalRow = (sheet, r) => (sheet.rows[r] || []).some((v) => typeof v === 'string' && /^(合計|総計|小計|計)$|^合計/.test(v.trim()));
 
   function listSheets() {
-    if (!book) throw new Error('スプレッドシートがまだ読み込まれていません');
+    if (!hasData()) throw new Error('ファイルがまだ読み込まれていません');
     return {
-      ファイル: book.fileName,
-      読み込み日時: book.importedAt,
-      シート: book.sheets.map((s) => ({
-        名前: s.name,
+      ファイル: books.map((b) => ({ 名前: b.fileName, 読み込み日時: b.importedAt })),
+      シート: allSheets().map((s) => ({
+        名前: s.label,
+        ファイル: s.file,
         行数: dataRows(s).length,
         見出し行: s.headerRow,
         列: s.headers.filter(Boolean),
@@ -156,7 +193,7 @@ const Sheets = (() => {
     const to = Math.min(Number(to_row) || Infinity, s.lastRow);
     const picked = rows.filter((r) => r >= from && r <= to);
     const shown = picked.slice(0, MAX_ROWS);
-    const res = { シート: s.name, 列: s.headers.filter(Boolean), 行: shown.map((r) => rowObject(s, r)) };
+    const res = { シート: s.label, 列: s.headers.filter(Boolean), 行: shown.map((r) => rowObject(s, r)) };
     if (s.headerRow && s.headerRow > s.firstRow && from <= s.headerRow) {
       res.見出しより上 = [];
       for (let r = s.firstRow; r < s.headerRow; r++) if (s.rows[r]) res.見出しより上.push(rowObject(s, r));
@@ -166,17 +203,17 @@ const Sheets = (() => {
   }
 
   function search({ text }) {
-    if (!book) throw new Error('スプレッドシートがまだ読み込まれていません');
+    if (!hasData()) throw new Error('ファイルがまだ読み込まれていません');
     const words = String(text || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) throw new Error('検索する言葉を指定してください');
     const hits = [];
     let total = 0;
-    for (const s of book.sheets) {
+    for (const s of allSheets()) {
       for (const r of Object.keys(s.rows).map(Number)) {
         const line = s.rows[r].filter((v) => v != null).join(' ').toLowerCase();
         if (words.every((w) => line.includes(w))) {
           total++;
-          if (hits.length < MAX_HITS) hits.push({ シート: s.name, ...rowObject(s, r) });
+          if (hits.length < MAX_HITS) hits.push({ シート: s.label, ...rowObject(s, r) });
         }
       }
     }
@@ -216,7 +253,7 @@ const Sheets = (() => {
     };
     const result = [...groups].map(([k, g]) => ({ グループ: k, 値: calc(g), 対象の行数: g.rows }));
     return {
-      シート: s.name,
+      シート: s.label,
       列: vc == null ? '（行数）' : s.headers[vc],
       計算: op,
       ...(gc != null ? { グループ分け: s.headers[gc] } : {}),
@@ -231,7 +268,7 @@ const Sheets = (() => {
   const tools = [
     {
       name: 'list_sheets',
-      description: 'スプレッドシート「同人作業ノート」にあるシートの一覧と、各シートの列名・行数を返す。どのシートを見ればよいか分からないときに使う。',
+      description: '読み込まれているファイルとシートの一覧、各シートの列名・行数を返す。どのシートを見ればよいか分からないときに使う。',
       parameters: { type: 'object', properties: {} },
       run: listSheets,
     },
@@ -251,7 +288,7 @@ const Sheets = (() => {
     },
     {
       name: 'search',
-      description: '全シートから言葉を含む行を探す。作品名・イベント名・備品名などで探すときに使う。スペース区切りで複数語（すべて含む行）。',
+      description: '全ファイルの全シートから言葉を含む行を探す。作品名・イベント名・備品名などで探すときに使う。スペース区切りで複数語（すべて含む行）。',
       parameters: {
         type: 'object',
         properties: { text: { type: 'string', description: '探す言葉' } },
@@ -279,15 +316,18 @@ const Sheets = (() => {
   ];
 
   function summary() {
-    if (!book) return null;
-    return book.sheets.map((s) => `- ${s.name}（${dataRows(s).length}行）列: ${s.headers.filter(Boolean).slice(0, 25).join(', ')}`).join('\n');
+    if (!hasData()) return null;
+    return books.map((b) => `【ファイル: ${b.fileName}】\n` + allSheets().filter((s) => s.file === b.fileName)
+      .map((s) => `- ${s.label}（${dataRows(s).length}行）列: ${s.headers.filter(Boolean).slice(0, 25).join(', ')}`).join('\n')).join('\n');
   }
 
   return {
     importFile,
     tools,
     summary,
-    get book() { return book; },
-    set book(b) { book = b; },
+    hasData,
+    removeFile(fileName) { books = books.filter((b) => b.fileName !== fileName); sheetCache = null; },
+    get books() { return books; },
+    set books(list) { books = list || []; sheetCache = null; },
   };
 })();
