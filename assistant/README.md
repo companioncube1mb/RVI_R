@@ -75,7 +75,13 @@ setx OLLAMA_ORIGINS "http://192.168.1.23:8000"
 5. **管理者として開いた** PowerShell で、ポート 8000 と 11434 を家のネットワークだけに開ける
 
 ```bash
-New-NetFirewallRule -DisplayName "Dojin assistant (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8000,11434 -Profile Private -Action Allow
+New-NetFirewallRule -DisplayName "Dojin assistant (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8000,11434 -Profile Private -RemoteAddress LocalSubnet -Action Allow
+```
+
+6. ローカルサーバーは、IPv4 だけで待ち受けるように起動する（IPv6 の回線で、家の外から届かないようにするため）
+
+```bash
+python -m http.server 8000 --bind 0.0.0.0
 ```
 
 **家族のPCでやること**
