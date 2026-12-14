@@ -29,7 +29,7 @@
 その場合は、このフォルダで次のどちらかを実行し、表示された `http://localhost:8000` を開いてください。
 
 ```bash
-python -m http.server 8000
+python -m http.server 8000 --bind 127.0.0.1
 ```
 
 ```bash
