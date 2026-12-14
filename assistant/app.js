@@ -1,5 +1,5 @@
 'use strict';
-// 同人アシスタント — Ollama（ローカルLLM）に、スプレッドシートを読むツールを渡して会話する
+// 同人アシスタント — ローカルLLM（Ollama / LM Studio / llama.cpp）に、スプレッドシートを読むツールを渡して会話する
 
 const $ = (id) => document.getElementById(id);
 const MAX_ROUNDS = 8; // 1つの質問でツールを呼べる回数の上限
@@ -14,12 +14,14 @@ const SUGGESTIONS = [
 
 // ---------- 設定 ----------
 const settings = {
+  provider: localStorage.getItem('assistant.provider') || 'ollama',
   url: localStorage.getItem('assistant.url') || 'http://localhost:11434',
   model: localStorage.getItem('assistant.model') || '',
   numCtx: Number(localStorage.getItem('assistant.numCtx')) || 16384,
   showTools: localStorage.getItem('assistant.showTools') === '1',
 };
 function saveSettings() {
+  localStorage.setItem('assistant.provider', settings.provider);
   localStorage.setItem('assistant.url', settings.url);
   localStorage.setItem('assistant.model', settings.model);
   localStorage.setItem('assistant.numCtx', String(settings.numCtx));
@@ -55,76 +57,30 @@ const Store = {
   },
 };
 
-// ---------- Ollama ----------
-async function ollama(path, body) {
-  let res;
-  try {
-    res = await fetch(settings.url.replace(/\/$/, '') + path, body ? {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    } : undefined);
-  } catch {
-    throw new Error(`Ollama（${settings.url}）に接続できませんでした。\n・Ollama が起動しているか確認してください\n・このページを http://localhost から開いているか確認してください（README 参照）`);
-  }
-  if (!res.ok) {
-    let msg = `${res.status} ${res.statusText}`;
-    try { msg = (await res.json()).error || msg; } catch { /* そのまま */ }
-    throw new Error(`Ollama のエラー: ${msg}`);
-  }
-  return res;
-}
+// ---------- LLM への接続 ----------
+const llmConfig = () => ({ provider: settings.provider, url: settings.url, model: settings.model, numCtx: settings.numCtx });
 
 async function refreshModels() {
   const sel = $('model');
+  const label = LLM.preset(settings).label;
   try {
-    const { models = [] } = await (await ollama('/api/tags')).json();
+    const models = await LLM.listModels(llmConfig());
     sel.replaceChildren();
     if (!models.length) {
       sel.append(new Option('（モデルがありません）', ''));
-      setStatus('モデル未インストール', 'ng');
+      setStatus(`${label}: モデルがありません`, 'ng');
       return;
     }
-    for (const m of models) sel.append(new Option(m.name, m.name));
-    if (!models.some((m) => m.name === settings.model)) settings.model = models[0].name;
+    for (const m of models) sel.append(new Option(m, m));
+    if (!models.includes(settings.model)) settings.model = models[0];
     sel.value = settings.model;
     saveSettings();
-    setStatus('Ollama 接続中', 'ok');
+    setStatus(`${label} 接続中`, 'ok');
   } catch (e) {
     sel.replaceChildren(new Option('（接続できません）', ''));
-    setStatus('Ollama 未接続', 'ng');
+    setStatus(`${label} 未接続`, 'ng');
     console.warn(e);
   }
-}
-
-// 1回分の応答を受け取る（文字は届いた分から表示する）
-async function chatOnce(messages, tools, onText) {
-  const res = await ollama('/api/chat', {
-    model: settings.model,
-    messages,
-    tools,
-    stream: true,
-    options: { num_ctx: settings.numCtx },
-  });
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '', content = '';
-  const toolCalls = [];
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (!line) continue;
-      const chunk = JSON.parse(line);
-      if (chunk.error) throw new Error(`Ollama のエラー: ${chunk.error}`);
-      const m = chunk.message || {};
-      if (m.content) { content += m.content; onText(content); }
-      if (m.tool_calls) toolCalls.push(...m.tool_calls);
-    }
-  }
-  return { content, toolCalls };
 }
 
 // ---------- 会話 ----------
@@ -151,35 +107,37 @@ function systemPrompt() {
 
 async function send(text) {
   if (busy || !text.trim()) return;
-  if (!settings.model) { addError('モデルが選ばれていません。Ollama を起動し、モデルをインストールしてください（README 参照）。'); return; }
+  if (!settings.model) {
+    addError(`モデルが選ばれていません。${LLM.preset(settings).label} を起動し、モデルを用意してください（README 参照）。\n接続先は右上の ⚙️ で変えられます。`);
+    return;
+  }
   busy = true;
   setBusy(true);
   $('messages').querySelector('.welcome')?.remove();
   addMessage('user', text);
   history.push({ role: 'user', content: text });
 
-  const tools = Sheets.book ? Sheets.tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })) : [];
+  const tools = Sheets.book ? Sheets.tools : [];
   try {
     for (let round = 0; ; round++) {
       const bubble = addMessage('assistant', '');
       bubble.classList.add('typing');
       const messages = [{ role: 'system', content: systemPrompt() }, ...history];
-      const { content, toolCalls } = await chatOnce(messages, round < MAX_ROUNDS ? tools : [], (t) => {
-        bubble.innerHTML = renderMarkdown(stripThink(t));
-        scrollDown();
+      const { content, toolCalls } = await LLM.chat(llmConfig(), {
+        messages,
+        tools: round < MAX_ROUNDS ? tools : [],
+        onText: (t) => { bubble.innerHTML = renderMarkdown(stripThink(t)); scrollDown(); },
       });
       bubble.classList.remove('typing');
       const visible = stripThink(content).trim();
       if (visible) bubble.innerHTML = renderMarkdown(visible); else bubble.remove();
-      history.push({ role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+      history.push({ role: 'assistant', content: visible, ...(toolCalls.length ? { toolCalls } : {}) });
       if (!toolCalls.length) {
         if (!visible) addError('応答が空でした。別のモデルを試すか、質問を言い換えてください。');
         break;
       }
       for (const call of toolCalls) {
-        const name = call.function?.name;
-        let args = call.function?.arguments ?? {};
-        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+        const { name, args } = call;
         const tool = Sheets.tools.find((t) => t.name === name);
         let result;
         try {
@@ -189,7 +147,7 @@ async function send(text) {
           result = { エラー: e.message };
         }
         addToolNote(name, args, result);
-        history.push({ role: 'tool', tool_name: name, content: JSON.stringify(result) });
+        history.push({ role: 'tool', id: call.id, name, content: JSON.stringify(result) });
       }
     }
   } catch (e) {
@@ -343,13 +301,21 @@ function bind() {
     }
   };
   $('settingsBtn').onclick = () => {
+    $('provider').value = settings.provider;
     $('ollamaUrl').value = settings.url;
+    $('numCtxRow').hidden = LLM.preset(settings).kind !== 'ollama';
     $('numCtx').value = settings.numCtx;
     $('showTools').checked = settings.showTools;
     $('settings').showModal();
   };
+  $('provider').onchange = () => {
+    const p = LLM.PRESETS[$('provider').value];
+    $('ollamaUrl').value = p.url; // 接続先を変えたら、そのソフトの標準のアドレスにする
+    $('numCtxRow').hidden = p.kind !== 'ollama';
+  };
   $('settings').addEventListener('close', () => {
-    settings.url = $('ollamaUrl').value.trim() || 'http://localhost:11434';
+    settings.provider = $('provider').value;
+    settings.url = $('ollamaUrl').value.trim() || LLM.preset(settings).url;
     settings.numCtx = Math.max(2048, Number($('numCtx').value) || 16384);
     settings.showTools = $('showTools').checked;
     saveSettings();

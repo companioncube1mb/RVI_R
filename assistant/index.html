@@ -9,7 +9,7 @@
 <body>
   <header class="app-header">
     <h1>🤖 同人アシスタント</h1>
-    <span id="status" class="pill">Ollama 未接続</span>
+    <span id="status" class="pill">未接続</span>
     <div class="spacer"></div>
     <label class="lbl" for="model">モデル</label>
     <select id="model"><option value="">（読み込み中）</option></select>
@@ -57,11 +57,20 @@
   <dialog id="settings">
     <form method="dialog">
       <h2>設定</h2>
-      <label class="lbl" for="ollamaUrl">Ollama のアドレス</label>
+      <label class="lbl" for="provider">接続先</label>
+      <select id="provider">
+        <option value="ollama">Ollama</option>
+        <option value="lmstudio">LM Studio</option>
+        <option value="llamacpp">llama.cpp（llama-server）</option>
+        <option value="openai">その他（OpenAI互換）</option>
+      </select>
+      <label class="lbl" for="ollamaUrl">アドレス</label>
       <input id="ollamaUrl" type="url" placeholder="http://localhost:11434">
-      <label class="lbl" for="numCtx">会話の長さ（コンテキスト、トークン数）</label>
-      <input id="numCtx" type="number" min="2048" max="131072" step="1024">
-      <p class="hint">大きいほど長い表を読めますが、VRAMを多く使います。RTX 3060（12GB）なら 8B〜14Bモデルで 16384 程度が目安です。</p>
+      <div id="numCtxRow">
+        <label class="lbl" for="numCtx">会話の長さ（コンテキスト、トークン数）</label>
+        <input id="numCtx" type="number" min="2048" max="131072" step="1024">
+        <p class="hint">大きいほど長い表を読めますが、VRAMを多く使います。RTX 3060（12GB）なら 8B〜14Bモデルで 16384 程度が目安です。LM Studio・llama.cpp では、モデルを読み込むときにそれぞれのソフトで設定します。</p>
+      </div>
       <label class="check"><input id="showTools" type="checkbox"> ツールの呼び出し内容を表示する</label>
       <div class="row-end">
         <button class="btn primary" value="ok">閉じる</button>
@@ -69,6 +78,7 @@
     </form>
   </dialog>
 
+  <script src="llm.js"></script>
   <script src="sheets.js"></script>
   <script src="app.js"></script>
 </body>
