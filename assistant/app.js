@@ -445,19 +445,25 @@ function bind() {
     $('bookInfo').hidden = false;
     $('bookInfo').textContent = '読み込み中…';
     const failed = [];
+    const notes = [];
     for (const file of files) {
       try {
-        await Sheets.importFile(file);
+        const book = await Sheets.importFile(file);
+        if (book.skipped?.length) notes.push(`${file.name} のうち読めなかったシート: ${book.skipped.join('、')}`);
+        if (book.limited) notes.push(`${file.name} は大きすぎたため、各シートの先頭2万行だけを読み込みました`);
       } catch (err) {
         console.error(err);
-        failed.push(`${file.name}（${err.message}）`);
+        // どこで失敗したかが分かるよう、エラーの出どころ（関数名・行）も添える
+        const where = (err.stack || '').split('\n').find((l) => /\bat\b/.test(l))?.trim().replace(/^at\s+/, '') || '';
+        failed.push(`${file.name}（${err.message}${where ? ` ／ 場所: ${where}` : ''}）`);
       }
     }
     try { await Store.set('books', Sheets.books); } catch (err) { console.warn(err); }
     showBookInfo();
-    if (failed.length) {
+    if (failed.length || notes.length) {
       $('bookInfo').hidden = false;
-      $('bookInfo').textContent = `読み込めませんでした: ${failed.join(' / ')}`;
+      $('bookInfo').textContent = [...(failed.length ? [`読み込めませんでした: ${failed.join(' / ')}`] : []), ...notes].join('\n');
+      $('bookInfo').style.whiteSpace = 'pre-line';
     }
   };
   $('settingsBtn').onclick = () => {

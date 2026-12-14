@@ -69,23 +69,55 @@ const Sheets = (() => {
     return hit ? hit[0] : null;
   }
 
+  // SheetJS でファイルを開く。失敗したら読み方を変えて、もう一度試す
+  function readWorkbook(XLSX, data, type) {
+    const base = { type, cellDates: true, cellFormula: false };
+    const tries = [
+      { ...base, dense: false },
+      { ...base, dense: true },             // セルを表の形で持つ読み方
+      { ...base, dense: true, sheetRows: 20000 }, // それでもだめなら各シート先頭2万行まで
+    ];
+    let first;
+    for (const opts of tries) {
+      try { return { wb: XLSX.read(data, opts), limited: !!opts.sheetRows }; } catch (e) {
+        console.warn('SheetJS の読み込みに失敗', opts, e);
+        first ||= e;
+      }
+    }
+    throw new Error(`ファイルを開けませんでした（${first.message}）`);
+  }
+
+  // シートの中の、値が入っているセルを1つずつ渡す（普通の形・表の形のどちらにも対応）
+  function eachCell(XLSX, ws, fn) {
+    const dense = Array.isArray(ws['!data']) ? ws['!data'] : Array.isArray(ws) ? ws : null; // 0.20 系は !data、古い版はシート自体が配列
+    if (dense) {
+      dense.forEach((row, r) => { if (row) row.forEach((cell, c) => { if (cell) fn(r, c, cell); }); });
+      return;
+    }
+    for (const addr of Object.keys(ws)) {
+      if (addr[0] === '!') continue;
+      const { r, c } = XLSX.utils.decode_cell(addr);
+      fn(r, c, ws[addr]);
+    }
+  }
+
   function parse(XLSX, data, fileName, type) {
-    const wb = XLSX.read(data, { type, cellDates: true, cellFormula: false });
+    const { wb, limited } = readWorkbook(XLSX, data, type);
+    const skipped = [];
     const sheets = wb.SheetNames.map((name) => {
+     try {
       const ws = wb.Sheets[name];
       const sheet = { name, rows: {}, firstRow: 1, lastRow: 0, firstCol: 0, lastCol: -1, headerRow: null, headers: [] };
       if (!ws['!ref']) return sheet;
       // 実際に値が入っているセルだけを調べる。ファイルが宣言する範囲（!ref）は
       // 「A1:XFD1048576」のように巨大なことがあり、全マスを回ると固まるため
       let fr = Infinity, lr = 0, fc = Infinity, lc = -1;
-      for (const addr of Object.keys(ws)) {
-        if (addr[0] === '!') continue;
-        const v = cellValue(ws[addr]);
-        if (v == null) continue;
-        const { r, c } = XLSX.utils.decode_cell(addr);
+      eachCell(XLSX, ws, (r, c, cell) => {
+        const v = cellValue(cell);
+        if (v == null) return;
         (sheet.rows[r + 1] ||= [])[c] = v;
         fr = Math.min(fr, r + 1); lr = Math.max(lr, r + 1); fc = Math.min(fc, c); lc = Math.max(lc, c);
-      }
+      });
       if (!lr) return sheet;
       Object.assign(sheet, { firstRow: fr, lastRow: lr, firstCol: fc, lastCol: lc });
       // 行の配列を firstCol から lastCol までそろえる
@@ -103,8 +135,14 @@ const Sheets = (() => {
         sheet.headers[c] = n > 1 ? `${h}(${n})` : h;
       }
       return sheet;
-    }).filter((s) => s.lastRow > 0);
-    return { fileName, importedAt: new Date().toISOString(), sheets };
+     } catch (e) {
+      // 1つのシートで失敗しても、ほかのシートは読み込む
+      console.warn(`シート「${name}」を読めませんでした`, e);
+      skipped.push(`${name}（${e.message}）`);
+      return null;
+     }
+    }).filter((s) => s && s.lastRow > 0);
+    return { fileName, importedAt: new Date().toISOString(), sheets, skipped, limited };
   }
 
   async function importFile(file) {
