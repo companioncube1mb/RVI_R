@@ -75,15 +75,16 @@ const Sheets = (() => {
       const ws = wb.Sheets[name];
       const sheet = { name, rows: {}, firstRow: 1, lastRow: 0, firstCol: 0, lastCol: -1, headerRow: null, headers: [] };
       if (!ws['!ref']) return sheet;
-      const range = XLSX.utils.decode_range(ws['!ref']);
+      // 実際に値が入っているセルだけを調べる。ファイルが宣言する範囲（!ref）は
+      // 「A1:XFD1048576」のように巨大なことがあり、全マスを回ると固まるため
       let fr = Infinity, lr = 0, fc = Infinity, lc = -1;
-      for (let r = range.s.r; r <= range.e.r; r++) {
-        for (let c = range.s.c; c <= range.e.c; c++) {
-          const v = cellValue(ws[XLSX.utils.encode_cell({ r, c })]);
-          if (v == null) continue;
-          (sheet.rows[r + 1] ||= [])[c] = v;
-          fr = Math.min(fr, r + 1); lr = Math.max(lr, r + 1); fc = Math.min(fc, c); lc = Math.max(lc, c);
-        }
+      for (const addr of Object.keys(ws)) {
+        if (addr[0] === '!') continue;
+        const v = cellValue(ws[addr]);
+        if (v == null) continue;
+        const { r, c } = XLSX.utils.decode_cell(addr);
+        (sheet.rows[r + 1] ||= [])[c] = v;
+        fr = Math.min(fr, r + 1); lr = Math.max(lr, r + 1); fc = Math.min(fc, c); lc = Math.max(lc, c);
       }
       if (!lr) return sheet;
       Object.assign(sheet, { firstRow: fr, lastRow: lr, firstCol: fc, lastCol: lc });

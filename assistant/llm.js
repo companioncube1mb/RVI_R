@@ -111,23 +111,36 @@ const LLM = (() => {
   }
 
   // ---------- 会話1回分（文字は届いた分から onText に渡す） ----------
-  async function chat(cfg, { messages, tools, onText }) {
+  // onThinking(文字数): 答える前に「考える過程」を出すモデルが、どれだけ考えたか
+  async function chat(cfg, { messages, tools, onText, onThinking = () => {} }) {
     const p = preset(cfg);
     let content = '';
+    let thought = 0;
     const calls = [];
 
     if (p.kind === 'ollama') {
-      const res = await request(cfg, '/api/chat', {
+      const body = {
         model: cfg.model,
         messages: toOllama(messages),
         ...(tools.length ? { tools: toolDefs(tools) } : {}),
         stream: true,
         options: { num_ctx: cfg.numCtx },
-      });
+        ...(cfg.think === false ? { think: false } : {}),
+      };
+      let res;
+      try {
+        res = await request(cfg, '/api/chat', body);
+      } catch (e) {
+        // 考える過程の切り替えに対応していないモデル・古い Ollama では、指定を外してやり直す
+        if (!('think' in body) || !/think/i.test(e.message)) throw e;
+        delete body.think;
+        res = await request(cfg, '/api/chat', body);
+      }
       await eachLine(res, (line) => {
         const chunk = JSON.parse(line);
         if (chunk.error) throw new Error(`Ollama のエラー: ${chunk.error}`);
         const m = chunk.message || {};
+        if (m.thinking) { thought += m.thinking.length; onThinking(thought); }
         if (m.content) { content += m.content; onText(content); }
         for (const c of m.tool_calls || []) calls.push({ id: c.id, name: c.function?.name, args: parseArgs(c.function?.arguments) });
       });
@@ -146,6 +159,8 @@ const LLM = (() => {
         const j = JSON.parse(data);
         if (j.error) throw new Error(`${p.label} のエラー: ${j.error.message || JSON.stringify(j.error)}`);
         const d = j.choices?.[0]?.delta || j.choices?.[0]?.message || {};
+        const r = d.reasoning_content || d.reasoning;
+        if (r) { thought += r.length; onThinking(thought); }
         if (d.content) { content += d.content; onText(content); }
         for (const tc of d.tool_calls || []) {
           const k = tc.index ?? parts.length;

@@ -74,6 +74,8 @@
         <input id="numCtx" type="number" min="2048" max="131072" step="1024">
         <p class="hint">大きいほど長い表を読めますが、VRAMを多く使います。RTX 3060（12GB）なら 8B〜14Bモデルで 16384 程度が目安です。LM Studio・llama.cpp では、モデルを読み込むときにそれぞれのソフトで設定します。</p>
       </div>
+      <label class="check"><input id="think" type="checkbox"> 考える過程を使う（qwen3 など）</label>
+      <p class="hint">オンにすると、答える前にじっくり考えるので複雑な質問に強くなりますが、かなり遅くなります。ふだんはオフがおすすめです（今は Ollama でだけ切り替えられます）。</p>
       <label class="check"><input id="showTools" type="checkbox"> ツールの呼び出し内容を表示する</label>
       <div class="row-end">
         <button class="btn primary" value="ok">閉じる</button>

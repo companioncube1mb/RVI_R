@@ -24,6 +24,8 @@ const settings = {
   model: localStorage.getItem('assistant.model') || '',
   numCtx: Number(localStorage.getItem('assistant.numCtx')) || 16384,
   showTools: localStorage.getItem('assistant.showTools') === '1',
+  // 考える過程（qwen3 などの thinking）。オフの方がずっと速い
+  think: localStorage.getItem('assistant.think') === '1',
 };
 function saveSettings() {
   localStorage.setItem('assistant.provider', settings.provider);
@@ -31,6 +33,7 @@ function saveSettings() {
   localStorage.setItem('assistant.model', settings.model);
   localStorage.setItem('assistant.numCtx', String(settings.numCtx));
   localStorage.setItem('assistant.showTools', settings.showTools ? '1' : '0');
+  localStorage.setItem('assistant.think', settings.think ? '1' : '0');
 }
 
 // ---------- 読み込んだ表の保存（IndexedDB） ----------
@@ -72,7 +75,7 @@ const Store = {
 };
 
 // ---------- LLM への接続 ----------
-const llmConfig = () => ({ provider: settings.provider, url: settings.url, model: settings.model, numCtx: settings.numCtx });
+const llmConfig = () => ({ provider: settings.provider, url: settings.url, model: settings.model, numCtx: settings.numCtx, think: settings.think });
 
 async function refreshModels() {
   const sel = $('model');
@@ -180,11 +183,17 @@ async function send(text) {
     for (let round = 0; ; round++) {
       const bubble = addMessage('assistant', '');
       bubble.classList.add('typing');
+      const started = performance.now();
+      bubble.innerHTML = '<span class="muted small">準備中…（最初の1回はモデルの読み込みで時間がかかります）</span>';
       const messages = [{ role: 'system', content: systemPrompt() }, ...history];
       const { content, toolCalls } = await LLM.chat(llmConfig(), {
         messages,
         tools: round < MAX_ROUNDS ? tools : [],
         onText: (t) => { bubble.innerHTML = renderMarkdown(stripThink(t)); scrollDown(); },
+        onThinking: (n) => {
+          const sec = Math.round((performance.now() - started) / 1000);
+          bubble.innerHTML = `<span class="muted small">🤔 考えています…（${n}文字・${sec}秒）<br>⚙️ で「考える過程」をオフにすると速くなります</span>`;
+        },
       });
       bubble.classList.remove('typing');
       const visible = stripThink(content).trim();
@@ -457,6 +466,7 @@ function bind() {
     $('numCtxRow').hidden = LLM.preset(settings).kind !== 'ollama';
     $('numCtx').value = settings.numCtx;
     $('showTools').checked = settings.showTools;
+    $('think').checked = settings.think;
     $('settings').showModal();
   };
   $('provider').onchange = () => {
@@ -469,6 +479,7 @@ function bind() {
     settings.url = $('ollamaUrl').value.trim() || hostUrl(LLM.preset(settings).url);
     settings.numCtx = Math.max(2048, Number($('numCtx').value) || 16384);
     settings.showTools = $('showTools').checked;
+    settings.think = $('think').checked;
     saveSettings();
     document.querySelectorAll('.tool').forEach((t) => { t.hidden = !settings.showTools && !t.textContent.includes('（エラー）'); });
     refreshModels();
