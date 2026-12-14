@@ -46,6 +46,15 @@ const Store = {
       req.onerror = () => reject(req.error);
     });
   },
+  async delete(key) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').delete(key);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  },
   async set(key, value) {
     const db = await this.open();
     return new Promise((resolve, reject) => {
@@ -85,6 +94,50 @@ async function refreshModels() {
 
 // ---------- 会話 ----------
 let history = []; // system を除いた会話
+
+// ---------- 会話の履歴（IndexedDB に保存） ----------
+// convIndex: [{id, title, updatedAt}]（新しい順）、conv:<id>: その会話の history
+const Convs = {
+  index: [],
+  currentId: null,
+  async load() {
+    this.index = (await Store.get('convIndex')) || [];
+  },
+  async save() {
+    if (!history.length) return;
+    const now = new Date().toISOString();
+    if (!this.currentId) this.currentId = `c${Date.now().toString(36)}`;
+    const first = history.find((m) => m.role === 'user')?.content || '（無題）';
+    const title = first.replace(/\s+/g, ' ').slice(0, 40);
+    this.index = [{ id: this.currentId, title, updatedAt: now }, ...this.index.filter((c) => c.id !== this.currentId)];
+    await Store.set(`conv:${this.currentId}`, history);
+    await Store.set('convIndex', this.index);
+    localStorage.setItem('assistant.currentConv', this.currentId);
+    renderConvList();
+  },
+  async open(id) {
+    const h = await Store.get(`conv:${id}`);
+    if (!h) return;
+    this.currentId = id;
+    history = h;
+    localStorage.setItem('assistant.currentConv', id);
+    renderHistory();
+    renderConvList();
+  },
+  startNew() {
+    this.currentId = null;
+    history = [];
+    localStorage.removeItem('assistant.currentConv');
+    renderHistory();
+    renderConvList();
+  },
+  async remove(id) {
+    await Store.delete(`conv:${id}`);
+    this.index = this.index.filter((c) => c.id !== id);
+    await Store.set('convIndex', this.index);
+    if (this.currentId === id) this.startNew(); else renderConvList();
+  },
+};
 let busy = false;
 
 function systemPrompt() {
@@ -158,6 +211,7 @@ async function send(text) {
     while (history.length && history[history.length - 1].role !== 'user') history.pop();
     history.pop();
   } finally {
+    try { await Convs.save(); } catch (e) { console.warn('会話を保存できませんでした', e); }
     busy = false;
     setBusy(false);
     $('input').focus();
@@ -254,6 +308,76 @@ function renderMarkdown(src) {
   return out.join('');
 }
 
+// 保存してある会話を画面に描き直す
+function renderHistory() {
+  const box = $('messages');
+  box.replaceChildren();
+  if (!history.length) {
+    box.innerHTML = '<div class="welcome"><p>スプレッドシートの内容をもとに、ローカルLLMが答えます。データはこのPCの外に出ません。</p></div>';
+    return;
+  }
+  const calls = new Map();
+  for (const m of history) {
+    if (m.role === 'user') addMessage('user', m.content);
+    else if (m.role === 'assistant') {
+      if (m.content) addMessage('assistant', m.content);
+      (m.toolCalls || []).forEach((c) => calls.set(c.id, c));
+    } else if (m.role === 'tool') {
+      let result;
+      try { result = JSON.parse(m.content); } catch { result = m.content; }
+      addToolNote(m.name, calls.get(m.id)?.args || {}, result);
+    }
+  }
+}
+
+function renderConvList() {
+  const ul = $('convList');
+  ul.replaceChildren(...Convs.index.map((c) => {
+    const li = document.createElement('li');
+    li.className = c.id === Convs.currentId ? 'active' : '';
+    const open = document.createElement('button');
+    open.className = 'conv-open';
+    open.title = c.title;
+    open.innerHTML = `<span class="conv-title"></span><span class="conv-date"></span>`;
+    open.querySelector('.conv-title').textContent = c.title;
+    open.querySelector('.conv-date').textContent = new Date(c.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    open.onclick = () => { if (!busy) Convs.open(c.id); };
+    const del = document.createElement('button');
+    del.className = 'conv-del';
+    del.textContent = '×';
+    del.title = 'この会話を削除';
+    del.onclick = () => {
+      if (busy || !confirm(`「${c.title}」を削除しますか？`)) return;
+      Convs.remove(c.id);
+    };
+    li.append(open, del);
+    return li;
+  }));
+  $('convEmpty').hidden = Convs.index.length > 0;
+  $('exportConv').disabled = !history.length;
+}
+
+// 今の会話を Markdown で書き出す（振り返りのメモなどに使えるように）
+function exportConversation() {
+  if (!history.length) return;
+  const title = Convs.index.find((c) => c.id === Convs.currentId)?.title || '会話';
+  const lines = [`# ${title}`, '', `書き出し: ${new Date().toLocaleString('ja-JP')}`, ''];
+  for (const m of history) {
+    if (m.role === 'user') lines.push('## 🙋 質問', '', m.content, '');
+    else if (m.role === 'assistant' && m.content) lines.push('## 🤖 答え', '', m.content, '');
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }));
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  // ファイル名は英数字だけにする（日本語の名前を付けられないブラウザがあるため。タイトルは1行目にある）
+  a.download = `chat-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.md`;
+  document.body.append(a); // ページ上に置いてからクリックしないと、ファイル名が付かないブラウザがある
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 function showBookInfo() {
   const b = Sheets.book;
   if (!b) return;
@@ -280,11 +404,8 @@ function bind() {
   $('input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('chatForm').requestSubmit(); }
   });
-  $('newChat').onclick = () => {
-    if (busy) return;
-    history = [];
-    $('messages').replaceChildren();
-  };
+  $('newChat').onclick = () => { if (!busy) Convs.startNew(); };
+  $('exportConv').onclick = exportConversation;
   $('model').onchange = () => { settings.model = $('model').value; saveSettings(); };
   $('xlsxInput').onchange = async (e) => {
     const file = e.target.files[0];
@@ -335,6 +456,12 @@ async function init() {
   try {
     const book = await Store.get('book');
     if (book) { Sheets.book = book; showBookInfo(); }
+  } catch (e) { console.warn(e); }
+  try {
+    await Convs.load();
+    const last = localStorage.getItem('assistant.currentConv');
+    if (last && Convs.index.some((c) => c.id === last)) await Convs.open(last);
+    else renderConvList();
   } catch (e) { console.warn(e); }
   await refreshModels();
 }
