@@ -20,7 +20,11 @@ const DEFAULT_LABELS = [
 ].join('\n');
 
 const $ = (id) => document.getElementById(id);
-const tick = () => new Promise((r) => setTimeout(r, 0));
+// 画面の更新のために一息つく。setTimeout は裏のタブで大きく遅らされるので MessageChannel を使う
+const tickChannel = new MessageChannel();
+const tickQueue = [];
+tickChannel.port1.onmessage = () => tickQueue.shift()?.();
+const tick = () => new Promise((r) => { tickQueue.push(r); tickChannel.port2.postMessage(0); });
 
 // ---------- 保存（IndexedDB） ----------
 const DB = {
@@ -247,7 +251,9 @@ async function onFolder(fileList) {
           prepared.push({ job, ...(await prepare(job.file)) });
         } catch (e) {
           console.warn(job.path, e);
-          failed.push(`${job.path}（${e.message || '読み込めない形式'}）`);
+          // ブラウザが出す英語のエラー（壊れた画像など）は日本語にする
+          const reason = /[ぁ-んァ-ン一-龥]/.test(e.message || '') ? e.message : '画像として読めませんでした';
+          failed.push(`${job.path}（${reason}）`);
         }
       }
       if (prepared.length) {
