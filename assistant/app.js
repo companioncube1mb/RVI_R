@@ -26,6 +26,10 @@ const settings = {
   showTools: localStorage.getItem('assistant.showTools') === '1',
   // 考える過程（qwen3 などの thinking）。オフの方がずっと速い
   think: localStorage.getItem('assistant.think') === '1',
+  // 返事の読み上げ。はじめからオン（オフにしたらそれを覚えておく）
+  speak: localStorage.getItem('assistant.speak') !== '0',
+  voice: localStorage.getItem('assistant.voice') || '',
+  rate: Number(localStorage.getItem('assistant.rate')) || 1.1,
 };
 function saveSettings() {
   localStorage.setItem('assistant.provider', settings.provider);
@@ -34,6 +38,9 @@ function saveSettings() {
   localStorage.setItem('assistant.numCtx', String(settings.numCtx));
   localStorage.setItem('assistant.showTools', settings.showTools ? '1' : '0');
   localStorage.setItem('assistant.think', settings.think ? '1' : '0');
+  localStorage.setItem('assistant.speak', settings.speak ? '1' : '0');
+  localStorage.setItem('assistant.voice', settings.voice);
+  localStorage.setItem('assistant.rate', String(settings.rate));
 }
 
 // ---------- 読み込んだ表の保存（IndexedDB） ----------
@@ -174,6 +181,7 @@ async function send(text) {
   }
   busy = true;
   setBusy(true);
+  Speech.stop();
   $('messages').querySelector('.welcome')?.remove();
   addMessage('user', text);
   history.push({ role: 'user', content: text });
@@ -199,8 +207,10 @@ async function send(text) {
       const visible = stripThink(content).trim();
       if (visible) bubble.innerHTML = renderMarkdown(visible); else bubble.remove();
       history.push({ role: 'assistant', content: visible, ...(toolCalls.length ? { toolCalls } : {}) });
+      if (visible) addSpeakButton(bubble, visible);
       if (!toolCalls.length) {
         if (!visible) addError('応答が空でした。別のモデルを試すか、質問を言い換えてください。');
+        else if (settings.speak) speakMessage(bubble, visible);
         break;
       }
       for (const call of toolCalls) {
@@ -259,6 +269,48 @@ function addMessage(role, text) {
   scrollDown();
   return div;
 }
+// ---------- 読み上げ ----------
+let speakSeq = 0;
+function speakMessage(div, text) {
+  if (!div.dataset.speakId) div.dataset.speakId = `s${++speakSeq}`;
+  Speech.speak(text, { id: div.dataset.speakId, voice: settings.voice, rate: settings.rate });
+}
+// 返事ごとの 🔊 ボタン（もう一度聞く／止める）
+function addSpeakButton(div, text) {
+  if (!Speech.supported || div.querySelector('.speak-btn')) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'speak-btn';
+  b.textContent = '🔊';
+  b.title = '読み上げる';
+  b.onclick = () => {
+    if (Speech.speaking && Speech.currentId === div.dataset.speakId) Speech.stop();
+    else speakMessage(div, text);
+  };
+  div.append(b);
+}
+function updateSpeechUi() {
+  $('stopSpeak').hidden = !Speech.speaking;
+  document.querySelectorAll('.msg.assistant').forEach((m) => {
+    const b = m.querySelector('.speak-btn');
+    if (!b) return;
+    const on = Speech.speaking && Speech.currentId === m.dataset.speakId;
+    b.textContent = on ? '⏹' : '🔊';
+    b.title = on ? '読み上げを止める' : '読み上げる';
+    m.classList.toggle('speaking', on);
+  });
+  const t = $('speakToggle');
+  t.textContent = settings.speak ? '🔊' : '🔇';
+  t.setAttribute('aria-pressed', String(settings.speak));
+  t.title = settings.speak ? '返事の読み上げ: オン（押すとオフ）' : '返事の読み上げ: オフ（押すとオン）';
+}
+function fillVoices() {
+  const sel = $('voice');
+  const list = Speech.listVoices();
+  sel.replaceChildren(new Option('おまかせ', ''), ...list.map((v) => new Option(`${v.name}${v.localService ? '（このPC）' : '（オンライン）'}`, v.name)));
+  sel.value = list.some((v) => v.name === settings.voice) ? settings.voice : '';
+}
+
 function addError(text) {
   const div = addMessage('error', '');
   div.textContent = text;
@@ -324,6 +376,7 @@ function renderMarkdown(src) {
 
 // 保存してある会話を画面に描き直す
 function renderHistory() {
+  Speech.stop();
   const box = $('messages');
   box.replaceChildren();
   if (!history.length) {
@@ -334,7 +387,7 @@ function renderHistory() {
   for (const m of history) {
     if (m.role === 'user') addMessage('user', m.content);
     else if (m.role === 'assistant') {
-      if (m.content) addMessage('assistant', m.content);
+      if (m.content) addSpeakButton(addMessage('assistant', m.content), m.content);
       (m.toolCalls || []).forEach((c) => calls.set(c.id, c));
     } else if (m.role === 'tool') {
       let result;
@@ -473,6 +526,10 @@ function bind() {
     $('numCtx').value = settings.numCtx;
     $('showTools').checked = settings.showTools;
     $('think').checked = settings.think;
+    $('speak').checked = settings.speak;
+    fillVoices();
+    $('rate').value = settings.rate;
+    $('rateVal').textContent = `×${settings.rate.toFixed(1)}`;
     $('settings').showModal();
   };
   $('provider').onchange = () => {
@@ -486,10 +543,39 @@ function bind() {
     settings.numCtx = Math.max(2048, Number($('numCtx').value) || 16384);
     settings.showTools = $('showTools').checked;
     settings.think = $('think').checked;
+    if (Speech.supported) {
+      settings.speak = $('speak').checked;
+      settings.voice = $('voice').value;
+      settings.rate = Number($('rate').value) || 1.1;
+      if (!settings.speak) Speech.stop();
+    }
     saveSettings();
+    updateSpeechUi();
     document.querySelectorAll('.tool').forEach((t) => { t.hidden = !settings.showTools && !t.textContent.includes('（エラー）'); });
     refreshModels();
   });
+  // 読み上げ
+  Speech.onChange = updateSpeechUi;
+  if (!Speech.supported) {
+    $('speakToggle').hidden = true;
+    $('speechRow').hidden = true;
+    $('speechNone').hidden = false;
+  }
+  $('speakToggle').onclick = () => {
+    settings.speak = !settings.speak;
+    if (!settings.speak) Speech.stop();
+    saveSettings();
+    updateSpeechUi();
+  };
+  $('stopSpeak').onclick = () => Speech.stop();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && Speech.speaking && !$('settings').open) Speech.stop();
+  });
+  $('rate').oninput = () => { $('rateVal').textContent = `×${Number($('rate').value).toFixed(1)}`; };
+  // 設定の画面で声を選んだら、試しに少し読む
+  $('voice').onchange = () => Speech.speak('この声で読み上げます。', { voice: $('voice').value, rate: Number($('rate').value) || 1.1 });
+  updateSpeechUi();
+
   $('suggestions').replaceChildren(...SUGGESTIONS.map((s) => {
     const b = document.createElement('button');
     b.textContent = s;

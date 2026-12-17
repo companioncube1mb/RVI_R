@@ -13,6 +13,7 @@
     <div class="spacer"></div>
     <label class="lbl" for="model">モデル</label>
     <select id="model"><option value="">（読み込み中）</option></select>
+    <button id="speakToggle" class="btn ghost" title="返事の読み上げ（オン／オフ）" aria-pressed="true">🔊</button>
     <button id="settingsBtn" class="btn ghost" title="設定">⚙️</button>
   </header>
 
@@ -50,6 +51,7 @@
       <form id="chatForm" class="composer">
         <textarea id="input" rows="2" placeholder="例: 本ごとの累計の収支を教えて（Enterで送信 / Shift+Enterで改行）"></textarea>
         <div class="composer-actions">
+          <button type="button" id="stopSpeak" class="btn" hidden title="読み上げを止めます（Esc）">⏹ 止める</button>
           <button type="button" id="newChat" class="btn ghost" title="会話をリセット">新しい会話</button>
           <button id="sendBtn" class="btn primary">送信</button>
         </div>
@@ -77,6 +79,15 @@
       <label class="check"><input id="think" type="checkbox"> 考える過程を使う（qwen3 など）</label>
       <p class="hint">オンにすると、答える前にじっくり考えるので複雑な質問に強くなりますが、かなり遅くなります。ふだんはオフがおすすめです（今は Ollama でだけ切り替えられます）。</p>
       <label class="check"><input id="showTools" type="checkbox"> ツールの呼び出し内容を表示する</label>
+      <div id="speechRow">
+        <label class="check"><input id="speak" type="checkbox"> 返事を声で読み上げる</label>
+        <label class="lbl" for="voice">声</label>
+        <select id="voice"></select>
+        <label class="lbl" for="rate">読む速さ <span id="rateVal"></span></label>
+        <input id="rate" type="range" min="0.6" max="2" step="0.1">
+        <p class="hint">ブラウザに入っている声で読み上げます。「（このPC）」の声なら、文章はPCの外に出ません。表やツールの内容は読まず、文章だけを読みます。</p>
+      </div>
+      <p id="speechNone" class="hint" hidden>このブラウザは読み上げに対応していません（Chrome・Edge なら使えます）。</p>
       <div class="row-end">
         <button class="btn primary" value="ok">閉じる</button>
       </div>
@@ -84,6 +95,7 @@
   </dialog>
 
   <script src="llm.js"></script>
+  <script src="speech.js"></script>
   <script src="sheets.js"></script>
   <script src="app.js"></script>
 </body>
